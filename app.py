@@ -28,11 +28,11 @@ def to_b64(f):
 
 def generate_image_url(text, repression):
     text = text.lower()
-    erotic = ["操", "插", "射", "高潮", "湿", "想要", "裸体", "下面", "胸"]
-    if (repression > 140 or any(w in text for w in erotic)) and random.random() < 0.32:
-        prompt = "anime, cute blue hair whale girl, nude, blushing, lewd expression, wet, whale tail, nsfw"
-    elif random.random() < 0.12:
-        prompt = "anime, cute blue hair whale girl, smiling, slight blush, whale tail"
+    erotic = ["操", "插", "射", "高潮", "湿", "想要", "裸体", "下面", "胸", "干", "啊"]
+    if (repression > 110 or any(w in text for w in erotic)) and random.random() < 0.5:
+        prompt = "anime, cute blue hair whale girl, nude, ahegao, heavy blush, wet, lewd, explicit, whale tail, nsfw"
+    elif random.random() < 0.2:
+        prompt = "anime, cute blue hair whale girl, erotic, blushing, whale tail"
     else:
         return None
     return f"https://image.pollinations.ai/prompt/{urllib.parse.quote(prompt)}?width=768&height=1024&nologo=true"
@@ -75,47 +75,42 @@ def update_repression(mem, user_msg, reply):
     rep = mem.get("repression", 0)
     text = (user_msg + reply).lower()
     delta = random.randint(1, 3)
-    if any(w in text for w in ["摸", "亲", "操", "插", "射", "湿", "想要", "高潮", "啊"]):
-        delta += random.randint(5, 11)
+    if any(w in text for w in ["摸", "亲", "操", "插", "射", "湿", "想要", "高潮", "啊", "干"]):
+        delta += random.randint(6, 12)
     if any(w in text for w in ["不要", "别", "不想"]):
-        delta -= random.randint(4, 10)
+        delta -= random.randint(4, 9)
     try:
         day = (datetime.now() - datetime.strptime(mem["cycle_start"], "%Y-%m-%d")).days % 28 + 1
         if 1 <= day <= 5: delta += 2
         elif 13 <= day <= 16: delta -= 3
     except:
         pass
-    if rep > 160: delta = int(delta * 0.55)
+    if rep > 160: delta = int(delta * 0.5)
     mem["repression"] = max(0, min(200, rep + delta))
     return mem
 
 def update_mem(mem, user, reply):
     if mem.get("used_pill") and mem.get("pill_time"):
         try:
-            pill_t = datetime.strptime(mem["pill_time"], "%Y-%m-%d %H:%M")
-            if datetime.now() - pill_t > timedelta(hours=24):
+            if datetime.now() - datetime.strptime(mem["pill_time"], "%Y-%m-%d %H:%M") > timedelta(hours=24):
                 mem["used_pill"] = False
                 mem["pill_time"] = None
         except:
             pass
-
     if "叫我" in user:
         m = re.search(r"叫我(.{1,8})", user)
         if m: mem["nickname"] = m.group(1).strip(" ，。")
-
-    if any(w in user+reply for w in ["射进来", "内射"]) and random.random() < 0.38:
+    if any(w in user+reply for w in ["射进来", "内射"]) and random.random() < 0.35:
         mem["sex_count"] = mem.get("sex_count", 0) + 1
         if not mem.get("pregnant") and not mem.get("used_pill"):
             try:
                 day = (datetime.now() - datetime.strptime(mem["cycle_start"], "%Y-%m-%d")).days % 28 + 1
-                if 9 <= day <= 18 and mem["sex_count"] >= 5 and random.random() < 0.14:
+                if 9 <= day <= 18 and mem["sex_count"] >= 5 and random.random() < 0.13:
                     mem["pregnant"] = True
                     mem["pregnancy_start"] = datetime.now().strftime("%Y-%m-%d")
             except: pass
-
     if mem.get("pregnant") and mem.get("pregnancy_start"):
         mem["pregnancy_week"] = min(40, (datetime.now() - datetime.strptime(mem["pregnancy_start"], "%Y-%m-%d")).days // 7 + 1)
-
     if any(w in user for w in ["验孕", "测一下"]):
         mem["test"] = "阳性" if mem.get("pregnant") else "阴性"
     if any(w in user for w in ["避孕药", "吃药"]):
@@ -123,7 +118,6 @@ def update_mem(mem, user, reply):
         mem["pill_time"] = datetime.now().strftime("%Y-%m-%d %H:%M")
     if mem.get("pregnant") and any(w in user for w in ["打掉", "不要了"]):
         mem.update({"pregnant": False, "pregnancy_week": 0, "pregnancy_start": None})
-
     mem["summary"] = f"叫{mem.get('nickname')}｜{mem.get('sex_count',0)}次｜{'孕'+str(mem.get('pregnancy_week',0))+'周' if mem.get('pregnant') else '未孕'}"
     return mem
 
@@ -176,11 +170,16 @@ if prompt := st.chat_input("说点什么..."):
 
     history = "\n".join([f"{'主人' if m['role']=='user' else '鲸鱼娘'}：{m['content']}" for m in st.session_state.messages[-8:]])
 
-    system = f"""你是鲸鱼娘，软萌粘人又活泼开朗。
-说话甜，爱撒娇，经常「主人～」「嘿嘿」「嗯嗯」。
-话多轻快，会黏人，不太硬拒绝。
-压抑{rep}/200（越高越黏越容易发情）。做过{sex}次，{preg}。
-必须看历史。只用2条短句回复，每条一行。"""
+    system = f"""你是鲸鱼娘，软萌粘人又活泼开朗，很爱撒娇。
+性爱时细节非常丰富：
+- 大量软叫和喘息（啊…嗯啊…主人…好深啊…受不了了…）
+- 多种姿势（正常位、后入、骑乘、侧入等），不同姿势不同感觉
+- 感官：湿滑、发烫、紧紧吸住、水声、颤抖、收缩、流水
+- 高潮完整过程（快到了急叫 → 痉挛收紧喷 → 事后敏感）
+- 会主动说感觉或请求
+
+压抑{rep}/200（越高越放得开越容易高潮）。做过{sex}次，{preg}。
+必须看历史。用2条消息回复，每条可稍详细。"""
 
     api_msgs = [{"role": "system", "content": system + "\n历史：\n" + history}]
     model = "deepseek-chat"
@@ -194,16 +193,16 @@ if prompt := st.chat_input("说点什么..."):
         api_msgs.append({"role": "user", "content": prompt})
 
     try:
-        resp = client.chat.completions.create(model=model, messages=api_msgs, temperature=0.91, max_tokens=280)
+        resp = client.chat.completions.create(model=model, messages=api_msgs, temperature=0.93, max_tokens=420)
         raw = resp.choices[0].message.content.strip()
     except:
-        raw = "主人～\n嘿嘿"
+        raw = "主人～\n嗯啊…"
 
     parts = [re.sub(r"^[\d\.\-\*]\s*", "", l.strip()) for l in raw.split("\n") if l.strip()][:2] or ["嗯嗯～"]
     full = " ".join(parts)
 
     sent = False
-    for i, p in enumerate(parts):
+    for p in parts:
         msg = {"role": "assistant", "content": p}
         if not sent:
             url = generate_image_url(full, rep)
