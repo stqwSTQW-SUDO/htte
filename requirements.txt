@@ -1,5 +1,5 @@
 streamlit
 openai
 requests
-edge-tts
 duckduckgo-search
+gTTS

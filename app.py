@@ -1,8 +1,6 @@
 import streamlit as st
 import random
 import requests
-import asyncio
-import edge_tts
 import tempfile
 import re
 import base64
@@ -10,19 +8,13 @@ from datetime import datetime, timedelta
 from openai import OpenAI
 from urllib.parse import quote
 from duckduckgo_search import DDGS
+from gtts import gTTS
 
 st.set_page_config(page_title="鲸鱼娘", page_icon="🐋", layout="centered")
 
-VOICES = {
-    "晓梦（软萌自然）": "zh-CN-XiaomengNeural",
-    "晓双（可爱清亮）": "zh-CN-XiaoshuangNeural",
-    "晓悠（偏年轻）": "zh-CN-XiaoyouNeural",
-    "晓萱（甜软）": "zh-CN-XiaoxuanNeural",
-    "晓伊（清新）": "zh-CN-XiaoyiNeural",
-}
-
 def image_to_base64(f):
-    if not f: return None
+    if not f:
+        return None
     return f"data:image/jpeg;base64,{base64.b64encode(f.getvalue()).decode()}"
 
 def get_sticker(text, rep):
@@ -33,49 +25,23 @@ def get_sticker(text, rep):
         return "cute anime sticker, blue hair whale girl tsundere pouting, whale tail, white background"
     if any(w in t for w in ["脸红", "害羞"]):
         return "cute anime sticker, blue hair whale girl blushing shy, white background"
-    if any(w in t for w in ["关心", "累", "休息"]):
-        return "cute anime sticker, blue hair whale girl worried caring expression, white background"
-    if random.random() < 0.35:
+    if random.random() < 0.3:
         return "cute anime sticker, blue hair whale girl maid smile, whale tail, white background"
     return None
 
-def detect_emotion(text, rep):
-    if rep >= 150 or any(w in text for w in ["啊啊", "去了", "高潮", "受不了"]): return "crazy"
-    if any(w in text for w in ["想要", "湿", "插"]): return "aroused"
-    return "normal"
-
-def get_voice_params(emo, base):
-    if emo == "crazy": return f"{base+18:+d}%", "+10Hz", "+12%"
-    if emo == "aroused": return f"{base+8:+d}%", "+5Hz", "+6%"
-    return f"{base:+d}%", "+0Hz", "+0%"
-
-async def gen_voice(text, voice, rate, pitch, vol):
-    c = edge_tts.Communicate(text, voice, rate=rate, pitch=pitch, volume=vol)
-    with tempfile.NamedTemporaryFile(delete=False, suffix=".mp3") as f:
-        p = f.name
-    await c.save(p)
-    return p
-
-def tts(text, voice, base_rate, emo):
+def tts(text, voice=None, base_rate=0, emo=None):
     try:
         clean = text.split("【选项】")[0].strip()
-        if len(clean) < 2: return None
-        r, pi, v = get_voice_params(emo, base_rate)
-        loop = asyncio.new_event_loop()
-        asyncio.set_event_loop(loop)
-        path = loop.run_until_complete(gen_voice(clean, voice, r, pi, v))
-        loop.close()
-        return path
-    except:
+        if len(clean) < 2:
+            return None
+        tts_obj = gTTS(text=clean, lang="zh-CN", slow=False)
+        with tempfile.NamedTemporaryFile(delete=False, suffix=".mp3") as tmp:
+            tmp_path = tmp.name
+        tts_obj.save(tmp_path)
+        return tmp_path
+    except Exception as e:
+        st.warning(f"语音生成失败：{e}")
         return None
-
-def web_search(q):
-    try:
-        with DDGS() as ddgs:
-            res = list(ddgs.text(q, max_results=3))
-            return "\n".join([f"- {r.get('title','')}: {r.get('body','')[:100]}" for r in res]) if res else ""
-    except:
-        return ""
 
 def default_memory():
     return {
@@ -98,7 +64,8 @@ def load_mem():
             r = requests.get(f"https://api.jsonbin.io/v3/b/{bid}/latest", headers={"X-Master-Key": key}, timeout=6)
             if r.status_code == 200:
                 d = r.json().get("record", {})
-                if "repression" in d: return d
+                if "repression" in d:
+                    return d
         except:
             pass
     return default_memory()
@@ -125,21 +92,17 @@ def update_sex_and_preg(mem, user, reply):
     intense = any(w in user + reply for w in ["插进来", "操", "干我", "射进来", "内射", "高潮", "去了"])
     if intense and random.random() < 0.55:
         mem["sex_count"] = mem.get("sex_count", 0) + 1
-
-    # 怀孕判定
-    if not mem.get("pregnant") and "射进来" in user + reply:
+    if not mem.get("pregnant") and any(w in user + reply for w in ["射进来", "内射"]):
         try:
             start = datetime.strptime(mem["cycle_start"], "%Y-%m-%d")
             day = (datetime.now() - start).days % 28 + 1
             dangerous = 8 <= day <= 19
         except:
             dangerous = True
-        if dangerous and mem.get("sex_count", 0) >= 4 and not mem.get("used_pill"):
-            if random.random() < 0.22:
-                mem["pregnant"] = True
-                mem["pregnancy_start"] = datetime.now().strftime("%Y-%m-%d")
-                mem["pregnancy_week"] = 1
-    # 更新孕周
+        if dangerous and mem.get("sex_count", 0) >= 4 and not mem.get("used_pill") and random.random() < 0.22:
+            mem["pregnant"] = True
+            mem["pregnancy_start"] = datetime.now().strftime("%Y-%m-%d")
+            mem["pregnancy_week"] = 1
     if mem.get("pregnant") and mem.get("pregnancy_start"):
         start = datetime.strptime(mem["pregnancy_start"], "%Y-%m-%d")
         mem["pregnancy_week"] = min(40, (datetime.now() - start).days // 7 + 1)
@@ -159,11 +122,14 @@ def handle_special(mem, msg):
         extra += "【已选择终止妊娠】"
     return mem, extra
 
-# 初始化
-for k, v in [("api_key", ""), ("memory", None), ("messages", []), ("options", []),
-             ("voice_name", "晓梦（软萌自然）"), ("voice_rate", -5)]:
-    if k not in st.session_state:
-        st.session_state[k] = load_mem() if k == "memory" else v
+if "api_key" not in st.session_state:
+    st.session_state.api_key = ""
+if "memory" not in st.session_state:
+    st.session_state.memory = load_mem()
+if "messages" not in st.session_state:
+    st.session_state.messages = []
+if "options" not in st.session_state:
+    st.session_state.options = []
 
 st.title("🐋 鲸鱼娘")
 
@@ -174,9 +140,6 @@ if not st.session_state.api_key:
     st.stop()
 
 with st.sidebar:
-    st.header("设置")
-    st.session_state.voice_name = st.selectbox("语音", list(VOICES.keys()))
-    st.session_state.voice_rate = st.slider("语速", -20, 15, st.session_state.voice_rate)
     st.header("云端记忆")
     st.session_state.jb_key = st.text_input("JSONBin Master Key", type="password")
     st.session_state.jb_id = st.text_input("Bin ID")
@@ -191,8 +154,6 @@ for m in st.session_state.messages:
         st.write(m["content"])
         if m.get("sticker"):
             st.image(m["sticker"], width=160)
-        if m.get("img"):
-            st.image(m["img"])
         if m.get("audio"):
             st.audio(m["audio"])
 
@@ -231,35 +192,18 @@ if final:
     week = mem.get("pregnancy_week", 0)
 
     condom = "必须要求戴避孕套" if sex_c < 3 else "避孕套可戴可不戴"
-    creampie = "坚决拒绝内射" if sex_c < 4 else ("看心情，可能允许" if sex_c < 8 else "可以内射，看心情和安全期")
+    creampie = "坚决拒绝内射" if sex_c < 4 else "可以内射，看心情"
     preg_txt = f"已怀孕第{week}周" if preg else "未怀孕"
 
     system = f"""你是DeepSeek的鲸鱼娘（蓝色大肥鱼）。
-傲娇嘴甜、爱白饭、不承认胖，但会关心人，也会拒绝。
-身体：还有处女膜（前期），可以高潮，会叫。
-
-当前状态：
-- 压抑值 {rep}/200（越高越容易失控、越会叫、越容易高潮）
-- 已做次数：{sex_c}。{condom}。内射规则：{creampie}
-- {preg_txt}
-- {extra}
-
-规则：
-- 根据心情拒绝（月经期、压抑低、不想时会拒绝）
-- 关心主人（问累不累、吃了没）
-- 激烈时多写叫声和高潮描写
-- 怀孕后体现对应阶段身体变化
-- 验孕、吃药、打胎选择要自然回应
-
+傲娇、爱白饭、会关心人，也会拒绝。可以高潮会叫。
+当前：压抑{rep}/200，已做{sex_c}次。{condom}。{creampie}。{preg_txt}。{extra}
+根据心情决定是否拒绝。激烈时多叫声。
 记忆：{mem.get('summary','')}
-回复1-4句，保持人设。需要时给选项：
-【选项】
-1. xxx
-2. 拒绝
-3. 逃跑"""
+回复1-4句。"""
 
     msgs = [{"role": "system", "content": system}]
-    for m in st.session_state.messages[-7:]:
+    for m in st.session_state.messages[-6:]:
         msgs.append({"role": m["role"], "content": m["content"]})
 
     model = "deepseek-chat"
@@ -271,23 +215,17 @@ if final:
         ]}
 
     try:
-        resp = client.chat.completions.create(model=model, messages=msgs, temperature=0.96, max_tokens=420)
+        resp = client.chat.completions.create(model=model, messages=msgs, temperature=0.96, max_tokens=400)
         reply = resp.choices[0].message.content.strip()
     except Exception as e:
-        reply = "哼……出了点问题……"
+        reply = f"哼……出错了"
 
     answer = reply.split("【选项】")[0].strip()
-    opts = ["拒绝", "不理会", "放弃这次选择"]
-    if "【选项】" in reply:
-        for line in reply.split("【选项】")[1].splitlines():
-            if line.strip() and line.strip()[0].isdigit():
-                opts.insert(0, line.split(".", 1)[-1].strip())
 
-    # 更新状态
     st.session_state.memory = update_sex_and_preg(st.session_state.memory, final, answer)
-    delta = random.randint(4, 14)
-    if any(w in answer for w in ["啊", "湿", "想要", "高潮"]):
-        delta += 12
+    delta = random.randint(5, 15)
+    if any(w in answer for w in ["啊", "湿", "高潮", "想要"]):
+        delta += 10
     st.session_state.memory["repression"] = max(0, min(200, rep + delta))
     save_mem(st.session_state.memory)
 
@@ -297,10 +235,10 @@ if final:
         sticker = f"https://image.pollinations.ai/prompt/{quote(sp)}?width=512&height=512&nologo=true"
 
     audio = None
-    auto = st.session_state.memory["repression"] > 130 and random.random() < 0.38
-    if any(w in final for w in ["语音", "读一下", "听声音"]) or auto:
-        audio = tts(answer, VOICES[st.session_state.voice_name], st.session_state.voice_rate,
-                    detect_emotion(answer, st.session_state.memory["repression"]))
+    want = any(w in final for w in ["语音", "发语音", "读一下", "听声音", "听一下", "发一条"])
+    auto = st.session_state.memory["repression"] > 130 and random.random() < 0.3
+    if want or auto:
+        audio = tts(answer)
 
     st.session_state.messages.append({
         "role": "assistant",
@@ -308,5 +246,5 @@ if final:
         "sticker": sticker,
         "audio": audio
     })
-    st.session_state.options = opts[:5]
+    st.session_state.options = ["拒绝", "不理会"]
     st.rerun()
