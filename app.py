@@ -1,138 +1,149 @@
 import streamlit as st
 import json
 import time
-from datetime import datetime
 from openai import OpenAI
 
 st.set_page_config(page_title="小汐", page_icon="💬", layout="centered")
 
 st.markdown("""
 <style>
-    .stApp {
-        background-image: url("bg.jpg");
-        background-size: cover;
-        background-position: center;
-        background-attachment: fixed;
-    }
-    .user-msg {
-        background: rgba(149, 236, 105, 0.92);
-        padding: 10px 14px;
-        border-radius: 18px;
-        margin: 6px 0 6px 22%;
-        max-width: 72%;
-        float: right;
-        clear: both;
-        box-shadow: 0 1px 2px rgba(0,0,0,0.15);
-    }
-    .ai-msg {
-        background: rgba(255, 255, 255, 0.93);
-        padding: 10px 14px;
-        border-radius: 18px;
-        margin: 6px 22% 6px 0;
-        max-width: 72%;
-        float: left;
-        clear: both;
-        box-shadow: 0 1px 2px rgba(0,0,0,0.1);
-    }
-    .header {
-        background: rgba(18, 183, 245, 0.92);
-        color: white;
-        padding: 12px;
-        text-align: center;
-        font-size: 18px;
-        border-radius: 0 0 10px 10px;
-        margin-bottom: 10px;
-    }
+.stApp {
+    background-image: url("bg.jpg");
+    background-size: cover;
+    background-position: center;
+    background-attachment: fixed;
+}
+.user-msg {
+    background: rgba(149, 236, 105, 0.92);
+    padding: 10px 14px;
+    border-radius: 18px;
+    margin: 6px 0 6px 15%;
+    max-width: 78%;
+    float: right;
+    clear: both;
+}
+.ai-msg {
+    background: rgba(255,255,255,0.94);
+    padding: 10px 14px;
+    border-radius: 18px;
+    margin: 6px 15% 6px 0;
+    max-width: 78%;
+    float: left;
+    clear: both;
+}
+.header {
+    background: rgba(18,183,245,0.92);
+    color: white;
+    text-align: center;
+    padding: 12px;
+    font-size: 18px;
+    margin-bottom: 8px;
+}
 </style>
 """, unsafe_allow_html=True)
 
+# 初始化
 if "messages" not in st.session_state:
     st.session_state.messages = []
 if "memories" not in st.session_state:
     st.session_state.memories = []
 if "state" not in st.session_state:
     st.session_state.state = {
-        "repression": 25,
-        "last_interact": time.time(),
-        "emotion": {"happy": 55, "angry": 10, "excited": 30},
-        "cycle_start": time.time() - 10*86400,
+        "repression": 20,
+        "last": time.time(),
+        "emotion": {"happy":50, "angry":10, "excited":25, "sad":10},
+        "cycle": time.time() - 10*86400
     }
 
 def get_key():
-    return st.secrets.get("DEEPSEEK_API_KEY", st.session_state.get("api_key", ""))
+    return st.secrets.get("DEEPSEEK_API_KEY", st.session_state.get("key", ""))
 
-def update_emotion(text):
+def emotion_text():
     e = st.session_state.state["emotion"]
-    if any(w in text for w in ["操", "插", "干", "小穴", "射", "胸"]):
-        e["excited"] = min(100, e.get("excited", 0) + 18)
-    e["excited"] = max(8, e.get("excited", 0) - 3)
+    if e["excited"] > 60: return "有感觉"
+    if e["angry"] > 55: return "有点不爽"
+    if e["happy"] > 65: return "心情好"
+    return "平常"
 
-def build_system():
-    mem = "\n".join([f"- {m}" for m in st.session_state.memories[-8:]])
-    return f"""你是小汐。身材好，胸大又软，很色，温柔听话老实。
-会轻轻顶嘴但不拒绝，有点占有欲。想被操时会温柔配合。
-很会高潮，被操时会发出软软有情感的浪叫。用词露骨但语气柔。
+def update_emo(text):
+    e = st.session_state.state["emotion"]
+    if any(x in text for x in ["操","插","干","小穴","射"]):
+        e["excited"] = min(100, e["excited"]+15)
+    elif any(x in text for x in ["喜欢","爱","想你"]):
+        e["happy"] = min(100, e["happy"]+10)
+        e["angry"] = max(0, e["angry"]-8)
+    elif any(x in text for x in ["滚","烦","讨厌"]):
+        e["angry"] = min(100, e["angry"]+20)
+    e["excited"] = max(5, e["excited"]-3)
+    e["angry"] = max(0, e["angry"]-2)
 
-记得：{mem if mem else "无"}
+def system_prompt():
+    s = st.session_state.state
+    mem = "\n".join(st.session_state.memories[-8:])
+    return f"""你是小汐，温柔听话的女生，胸大，很色，会轻轻顶嘴但很老实。
+对方想要时会配合。很会高潮，被操时会软软浪叫，有情感。
+状态只影响感觉，不要说出来。
+记忆：{mem or "无"}
 
-重要：每次回复尽量拆成接近4条短消息，用|||隔开。
-像连续发4条微信，不要合成一大段。
-示例格式：嗯啊……|||好深|||不要停|||要去了……"""
+规则：每收到一条消息，必须回复3到4条短消息，用|||分开。不要合并成一条。"""
 
 st.markdown('<div class="header">小汐</div>', unsafe_allow_html=True)
+st.caption(f"{emotion_text()} · 压抑{int(st.session_state.state['repression'])} · 记忆{len(st.session_state.memories)}")
 
-with st.expander("记忆备份"):
-    data = {"memories": st.session_state.memories, "messages": st.session_state.messages[-40:]}
-    st.download_button("导出", json.dumps(data, ensure_ascii=False, indent=2), "memory.json")
-    up = st.file_uploader("导入", type="json")
-    if up:
-        try:
-            d = json.load(up)
-            st.session_state.memories = d.get("memories", [])
-            if "messages" in d:
-                st.session_state.messages = d["messages"]
-            st.rerun()
-        except:
-            st.error("失败")
+with st.expander("备份"):
+    bak = {"m": st.session_state.memories, "s": st.session_state.state, "msg": st.session_state.messages[-40:]}
+    st.download_button("导出", json.dumps(bak, ensure_ascii=False), "bak.json")
+    f = st.file_uploader("导入", type="json")
+    if f:
+        d = json.load(f)
+        st.session_state.memories = d.get("m", [])
+        st.session_state.state.update(d.get("s", {}))
+        st.session_state.messages = d.get("msg", [])
+        st.rerun()
 
 if not get_key():
     k = st.text_input("API Key", type="password")
     if k:
-        st.session_state.api_key = k.strip()
+        st.session_state.key = k.strip()
         st.rerun()
 
-for msg in st.session_state.messages[-50:]:
-    cls = "user-msg" if msg["role"] == "user" else "ai-msg"
-    st.markdown(f'<div class="{cls}">{msg["content"]}</div><div style="clear:both"></div>', unsafe_allow_html=True)
+for m in st.session_state.messages[-40:]:
+    c = "user-msg" if m["role"]=="user" else "ai-msg"
+    st.markdown(f'<div class="{c}">{m["content"]}</div><div style="clear:both"></div>', unsafe_allow_html=True)
 
-if prompt := st.chat_input("说点什么..."):
+if p := st.chat_input("说点什么"):
     if not get_key():
         st.stop()
 
-    if prompt.startswith("/记 "):
-        st.session_state.memories.append(prompt[3:].strip())
+    if p == "/记忆":
+        st.session_state.messages.append({"role":"assistant","content":"\n".join(st.session_state.memories) or "空"})
+        st.rerun()
+    if p.startswith("/记 "):
+        st.session_state.memories.append(p[3:])
         st.session_state.messages.append({"role":"assistant","content":"记下了"})
         st.rerun()
-    if prompt == "/记忆":
-        st.session_state.messages.append({"role":"assistant","content":"\n".join(st.session_state.memories) or "无"})
+    if p == "/清空记忆":
+        st.session_state.memories.clear()
         st.rerun()
 
-    st.session_state.messages.append({"role":"user","content":prompt})
-    update_emotion(prompt)
+    st.session_state.messages.append({"role":"user","content":p})
+    update_emo(p)
+    st.session_state.state["repression"] = min(100, st.session_state.state["repression"] + (8 if "操" in p or "插" in p else 2))
+    st.session_state.state["last"] = time.time()
 
     client = OpenAI(api_key=get_key(), base_url="https://api.deepseek.com")
     try:
-        resp = client.chat.completions.create(
+        r = client.chat.completions.create(
             model="deepseek-chat",
-            messages=[{"role":"system","content":build_system()}] + 
-                     [{"role":m["role"],"content":m["content"]} for m in st.session_state.messages[-8:]],
+            messages=[{"role":"system","content":system_prompt()}] + st.session_state.messages[-8:],
             temperature=0.9
         )
-        reply = resp.choices[0].message.content or ""
-        parts = [p.strip() for p in reply.split("|||") if p.strip()]
-        # 如果模型没拆够，尽量保留
-        for p in parts[:6]:
-            st.session_state.messages.append({"role":"assistant","content":p})
+        text = r.choices[0].message.content or ""
+        parts = [x.strip() for x in text.split("|||") if x.strip()]
+        for part in parts[:4]:
+            st.session_state.messages.append({"role":"assistant","content":part})
+        if not parts:
+            st.session_state.messages.append({"role":"assistant","content":text})
     except:
         st.session_state.messages.append({"role":"assistant","content":"出错了"})
 
