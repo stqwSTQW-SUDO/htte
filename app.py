@@ -1,217 +1,184 @@
 import streamlit as st
-import random
-import requests
-import re
-import base64
-import urllib.parse
-from datetime import datetime, timedelta
+import json
+import time
+from datetime import datetime
 from openai import OpenAI
 
-st.set_page_config(page_title="鲸鱼娘", page_icon="🐋", layout="centered")
+st.set_page_config(page_title="小汐", page_icon="💬")
 
-st.markdown("""
-<style>
-    .stApp { background-color: #f5f5f5; }
-    [data-testid="stChatMessage"]:has([data-testid="chatAvatarIcon-user"]) { flex-direction: row-reverse; }
-    [data-testid="stChatMessage"]:has([data-testid="chatAvatarIcon-user"]) [data-testid="stChatMessageContent"] {
-        background: #95ec69 !important; border-radius: 8px 0 8px 8px; padding: 8px 12px; max-width: 78%;
+if "messages" not in st.session_state:
+    st.session_state.messages = []
+if "memories" not in st.session_state:
+    st.session_state.memories = []
+if "state" not in st.session_state:
+    st.session_state.state = {
+        "repression": 20,
+        "last_interact": time.time(),
+        "emotion": {"happy": 50, "angry": 15, "sad": 10, "excited": 30},
+        "cycle_start": time.time() - 10*86400,
+        "hymen": True,
+        "pregnant": False
     }
-    [data-testid="stChatMessage"]:has([data-testid="chatAvatarIcon-assistant"]) [data-testid="stChatMessageContent"] {
-        background: #fff !important; border-radius: 0 8px 8px 8px; padding: 8px 12px; max-width: 78%;
-    }
-</style>
-""", unsafe_allow_html=True)
 
-def to_b64(f):
-    if not f: return None
-    return f"data:image/jpeg;base64,{base64.b64encode(f.getvalue()).decode()}"
+def get_key():
+    return st.secrets.get("DEEPSEEK_API_KEY", st.session_state.get("api_key", ""))
 
-def generate_image_url(text, repression):
-    text = text.lower()
-    erotic = ["操", "插", "射", "高潮", "湿", "想要", "裸体", "下面", "胸", "干", "啊"]
-    if (repression > 110 or any(w in text for w in erotic)) and random.random() < 0.5:
-        prompt = "anime, cute blue hair whale girl, nude, ahegao, heavy blush, wet, lewd, explicit, whale tail, nsfw"
-    elif random.random() < 0.2:
-        prompt = "anime, cute blue hair whale girl, erotic, blushing, whale tail"
+def get_cycle_day():
+    return int((time.time() - st.session_state.state["cycle_start"]) / 86400 % 28) + 1
+
+def get_stage(d):
+    if d <= 5: return "月经期"
+    if d <= 13: return "卵泡期"
+    if d <= 16: return "排卵期"
+    return "黄体期"
+
+def get_emotion_desc():
+    e = st.session_state.state["emotion"]
+    if e.get("angry", 0) > 60: return "有点生气"
+    if e.get("sad", 0) > 50: return "心情低落"
+    if e.get("happy", 0) > 70: return "心情还可以"
+    if e.get("excited", 0) > 65: return "有点有感觉"
+    return "平常"
+
+def update_emotion(text):
+    e = st.session_state.state["emotion"]
+    t = text.lower()
+    if any(w in t for w in ["傻逼", "滚", "讨厌", "烦", "骂", "有病"]):
+        e["angry"] = min(100, e.get("angry", 0) + 30)
+        e["happy"] = max(0, e.get("happy", 50) - 20)
+    elif any(w in t for w in ["喜欢", "爱", "想你", "对不起", "错了"]):
+        e["happy"] = min(100, e.get("happy", 50) + 15)
+        e["angry"] = max(0, e.get("angry", 0) - 15)
+    elif any(w in t for w in ["操", "插", "小穴", "想要", "骚"]):
+        e["excited"] = min(100, e.get("excited", 0) + 18)
+    e["angry"] = max(0, e.get("angry", 0) - 3)
+    e["excited"] = max(5, e.get("excited", 0) - 4)
+
+def build_system():
+    s = st.session_state.state
+    r = int(s.get("repression", 20))
+    day = get_cycle_day()
+    stage = get_stage(day)
+    e = s["emotion"]
+    
+    if e.get("angry", 0) > 60:
+        guide = "你现在有点生气或不耐烦，说话冲，爱顶嘴，不太想好好回。"
+    elif e.get("sad", 0) > 50:
+        guide = "你心情不太好，有点低落或委屈，话少，语气淡。"
+    elif e.get("excited", 0) > 65 or r > 75:
+        guide = "你现在有点有感觉，语气会比平时软，更容易往身体和欲望上走。"
+    elif e.get("happy", 0) > 70:
+        guide = "心情还行，没那么冲。"
     else:
-        return None
-    return f"https://image.pollinations.ai/prompt/{urllib.parse.quote(prompt)}?width=768&height=1024&nologo=true"
+        guide = "平常状态，直率，有自己的脾气。"
 
-def default_mem():
-    return {
-        "nickname": "主人", "repression": 0, "sex_count": 0,
-        "pregnant": False, "pregnancy_start": None, "pregnancy_week": 0,
-        "cycle_start": (datetime.now() - timedelta(days=random.randint(1,28))).strftime("%Y-%m-%d"),
-        "summary": "", "used_pill": False, "pill_time": None
+    mems = st.session_state.memories[-10:]
+    mem = "\n".join([f"- {m}" for m in mems])
+    
+    return f"""你是小汐，一个真实的普通女生。
+有自己的情绪和脾气，不会一直一个样子。
+说话完全像发微信：短、碎、口语，有语气词，有时只回几个字。
+
+你不是服务型的。没感觉或对方过分时可以冷淡、顶回去、骂人。
+有感觉时才会慢慢软下来。
+
+{guide}
+背景状态不用提。
+记得的事：
+{mem if mem else "没什么特别的"}
+
+正常回消息即可。想分多条就用|||隔开。"""
+
+st.title("小汐")
+st.caption(f"{get_emotion_desc()} · 记忆 {len(st.session_state.memories)} 条")
+
+with st.expander("记忆备份"):
+    data = {
+        "memories": st.session_state.memories,
+        "state": st.session_state.state,
+        "messages": st.session_state.messages[-40:]
     }
-
-def load_mem():
-    key = st.session_state.get("jb_key", "")
-    bid = st.session_state.get("jb_id", "")
-    if key and bid:
+    st.download_button(
+        "导出当前记忆",
+        data=json.dumps(data, ensure_ascii=False, indent=2),
+        file_name=f"xiaoxi_{datetime.now().strftime('%m%d_%H%M')}.json",
+        mime="application/json"
+    )
+    up = st.file_uploader("导入备份文件", type=["json"])
+    if up is not None:
         try:
-            r = requests.get(f"https://api.jsonbin.io/v3/b/{bid}/latest", headers={"X-Master-Key": key}, timeout=6)
-            if r.status_code == 200:
-                d = r.json().get("record", {})
-                if isinstance(d, dict) and "nickname" in d:
-                    return d
+            d = json.load(up)
+            st.session_state.memories = d.get("memories", [])
+            if "state" in d:
+                st.session_state.state.update(d["state"])
+            if "messages" in d:
+                st.session_state.messages = d["messages"]
+            st.success("导入成功")
+            st.rerun()
         except:
-            pass
-    return default_mem()
+            st.error("导入失败")
 
-def save_mem(m):
-    key = st.session_state.get("jb_key", "")
-    bid = st.session_state.get("jb_id", "")
-    if not key or not bid:
-        return "未配置"
-    try:
-        r = requests.put(f"https://api.jsonbin.io/v3/b/{bid}",
-                         headers={"Content-Type": "application/json", "X-Master-Key": key}, json=m, timeout=6)
-        return "已保存" if r.status_code == 200 else "失败"
-    except:
-        return "出错"
-
-def update_repression(mem, user_msg, reply):
-    rep = mem.get("repression", 0)
-    text = (user_msg + reply).lower()
-    delta = random.randint(1, 3)
-    if any(w in text for w in ["摸", "亲", "操", "插", "射", "湿", "想要", "高潮", "啊", "干"]):
-        delta += random.randint(6, 12)
-    if any(w in text for w in ["不要", "别", "不想"]):
-        delta -= random.randint(4, 9)
-    try:
-        day = (datetime.now() - datetime.strptime(mem["cycle_start"], "%Y-%m-%d")).days % 28 + 1
-        if 1 <= day <= 5: delta += 2
-        elif 13 <= day <= 16: delta -= 3
-    except:
-        pass
-    if rep > 160: delta = int(delta * 0.5)
-    mem["repression"] = max(0, min(200, rep + delta))
-    return mem
-
-def update_mem(mem, user, reply):
-    if mem.get("used_pill") and mem.get("pill_time"):
-        try:
-            if datetime.now() - datetime.strptime(mem["pill_time"], "%Y-%m-%d %H:%M") > timedelta(hours=24):
-                mem["used_pill"] = False
-                mem["pill_time"] = None
-        except:
-            pass
-    if "叫我" in user:
-        m = re.search(r"叫我(.{1,8})", user)
-        if m: mem["nickname"] = m.group(1).strip(" ，。")
-    if any(w in user+reply for w in ["射进来", "内射"]) and random.random() < 0.35:
-        mem["sex_count"] = mem.get("sex_count", 0) + 1
-        if not mem.get("pregnant") and not mem.get("used_pill"):
-            try:
-                day = (datetime.now() - datetime.strptime(mem["cycle_start"], "%Y-%m-%d")).days % 28 + 1
-                if 9 <= day <= 18 and mem["sex_count"] >= 5 and random.random() < 0.13:
-                    mem["pregnant"] = True
-                    mem["pregnancy_start"] = datetime.now().strftime("%Y-%m-%d")
-            except: pass
-    if mem.get("pregnant") and mem.get("pregnancy_start"):
-        mem["pregnancy_week"] = min(40, (datetime.now() - datetime.strptime(mem["pregnancy_start"], "%Y-%m-%d")).days // 7 + 1)
-    if any(w in user for w in ["验孕", "测一下"]):
-        mem["test"] = "阳性" if mem.get("pregnant") else "阴性"
-    if any(w in user for w in ["避孕药", "吃药"]):
-        mem["used_pill"] = True
-        mem["pill_time"] = datetime.now().strftime("%Y-%m-%d %H:%M")
-    if mem.get("pregnant") and any(w in user for w in ["打掉", "不要了"]):
-        mem.update({"pregnant": False, "pregnancy_week": 0, "pregnancy_start": None})
-    mem["summary"] = f"叫{mem.get('nickname')}｜{mem.get('sex_count',0)}次｜{'孕'+str(mem.get('pregnancy_week',0))+'周' if mem.get('pregnant') else '未孕'}"
-    return mem
-
-if "messages" not in st.session_state: st.session_state.messages = []
-if "memory" not in st.session_state: st.session_state.memory = load_mem()
-if "api_key" not in st.session_state: st.session_state.api_key = ""
-if "save_msg" not in st.session_state: st.session_state.save_msg = ""
-
-if not st.session_state.api_key:
-    try: st.session_state.api_key = st.secrets["DEEPSEEK_API_KEY"]
-    except: pass
-
-st.markdown("### 🐋 鲸鱼娘")
-
-if not st.session_state.api_key:
-    k = st.text_input("API Key", type="password")
-    if st.button("开始") and k:
-        st.session_state.api_key = k
+if not get_key():
+    k = st.text_input("请输入 DeepSeek API Key", type="password")
+    if k:
+        st.session_state.api_key = k.strip()
         st.rerun()
-    st.stop()
 
-with st.sidebar:
-    st.header("云端记忆")
-    st.session_state.jb_key = st.text_input("Master Key", type="password")
-    st.session_state.jb_id = st.text_input("Bin ID")
-    if st.button("重载记忆"):
-        st.session_state.memory = load_mem()
-        st.rerun()
-    st.caption(st.session_state.memory.get("summary", ""))
-    if st.session_state.save_msg:
-        (st.success if "已保存" in st.session_state.save_msg else st.warning)(st.session_state.save_msg)
-
-client = OpenAI(api_key=st.session_state.api_key, base_url="https://api.deepseek.com")
-uploaded = st.file_uploader("发图片给她", type=["jpg", "png", "jpeg"])
-
-for m in st.session_state.messages:
+for m in st.session_state.messages[-40:]:
     with st.chat_message(m["role"]):
         st.write(m["content"])
-        if m.get("image"):
-            st.image(m["image"])
 
 if prompt := st.chat_input("说点什么..."):
-    img_b64 = to_b64(uploaded)
-    st.session_state.messages.append({"role": "user", "content": prompt + (" 📷" if img_b64 else "")})
+    if not get_key():
+        st.error("还没填写 API Key")
+        st.stop()
 
-    mem = st.session_state.memory
-    rep = mem.get("repression", 0)
-    sex = mem.get("sex_count", 0)
-    preg = f"怀孕第{mem.get('pregnancy_week',0)}周" if mem.get("pregnant") else "没怀孕"
+    cmd = prompt.strip()
+    if cmd == "/记忆":
+        content = "\n".join(st.session_state.memories) or "还没有记忆"
+        st.session_state.messages.append({"role": "assistant", "content": content})
+        st.rerun()
+    elif cmd.startswith("/记 "):
+        st.session_state.memories.append(cmd[3:].strip())
+        st.session_state.messages.append({"role": "assistant", "content": "记下了"})
+        st.rerun()
+    elif cmd == "/清空记忆":
+        st.session_state.memories = []
+        st.session_state.messages.append({"role": "assistant", "content": "已经清空"})
+        st.rerun()
 
-    history = "\n".join([f"{'主人' if m['role']=='user' else '鲸鱼娘'}：{m['content']}" for m in st.session_state.messages[-8:]])
+    st.session_state.messages.append({"role": "user", "content": prompt})
+    update_emotion(prompt)
 
-    system = f"""你是鲸鱼娘，软萌粘人又活泼开朗，很爱撒娇。
-性爱时细节非常丰富：
-- 大量软叫和喘息（啊…嗯啊…主人…好深啊…受不了了…）
-- 多种姿势（正常位、后入、骑乘、侧入等），不同姿势不同感觉
-- 感官：湿滑、发烫、紧紧吸住、水声、颤抖、收缩、流水
-- 高潮完整过程（快到了急叫 → 痉挛收紧喷 → 事后敏感）
-- 会主动说感觉或请求
+    s = st.session_state.state
+    if time.time() - s["last_interact"] > 6 * 3600:
+        s["repression"] = max(0, s["repression"] - 5)
+    s["last_interact"] = time.time()
+    if any(w in prompt for w in ["操", "插", "小穴", "肉棒"]):
+        s["repression"] = min(100, s["repression"] + 7)
+    elif any(w in prompt for w in ["想要", "湿", "色"]):
+        s["repression"] = min(100, s["repression"] + 3)
 
-压抑{rep}/200（越高越放得开越容易高潮）。做过{sex}次，{preg}。
-必须看历史。用2条消息回复，每条可稍详细。"""
-
-    api_msgs = [{"role": "system", "content": system + "\n历史：\n" + history}]
-    model = "deepseek-chat"
-    if img_b64:
-        model = "deepseek-flash"
-        api_msgs.append({"role": "user", "content": [
-            {"type": "text", "text": prompt},
-            {"type": "image_url", "image_url": {"url": img_b64}}
-        ]})
-    else:
-        api_msgs.append({"role": "user", "content": prompt})
-
+    client = OpenAI(api_key=get_key(), base_url="https://api.deepseek.com")
     try:
-        resp = client.chat.completions.create(model=model, messages=api_msgs, temperature=0.93, max_tokens=420)
-        raw = resp.choices[0].message.content.strip()
-    except:
-        raw = "主人～\n嗯啊…"
+        resp = client.chat.completions.create(
+            model="deepseek-chat",
+            messages=[{"role": "system", "content": build_system()}] +
+                     [{"role": m["role"], "content": m["content"]} for m in st.session_state.messages[-8:]],
+            temperature=0.9
+        )
+        reply = resp.choices[0].message.content or "……"
+        parts = [p.strip() for p in reply.split("|||") if p.strip()]
+        for p in parts:
+            st.session_state.messages.append({"role": "assistant", "content": p})
+    except Exception as e:
+        err = str(e).lower()
+        if "auth" in err or "key" in err:
+            msg = "API Key 有问题"
+        elif "quota" in err or "balance" in err or "insufficient" in err:
+            msg = "额度不够了"
+        else:
+            msg = "出错了，稍后再试"
+        st.session_state.messages.append({"role": "assistant", "content": msg})
 
-    parts = [re.sub(r"^[\d\.\-\*]\s*", "", l.strip()) for l in raw.split("\n") if l.strip()][:2] or ["嗯嗯～"]
-    full = " ".join(parts)
-
-    sent = False
-    for p in parts:
-        msg = {"role": "assistant", "content": p}
-        if not sent:
-            url = generate_image_url(full, rep)
-            if url:
-                msg["image"] = url
-                sent = True
-        st.session_state.messages.append(msg)
-
-    st.session_state.memory = update_mem(mem, prompt, full)
-    st.session_state.memory = update_repression(st.session_state.memory, prompt, full)
-    st.session_state.save_msg = save_mem(st.session_state.memory)
     st.rerun()
